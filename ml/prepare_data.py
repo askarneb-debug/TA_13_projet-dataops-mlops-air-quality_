@@ -24,22 +24,27 @@ df["cible_pm25"] = g.shift(-1)
 df["classe"] = pd.cut(df["cible_pm25"], [-1, 12, 35.4, 10000], labels=["bon", "moyen", "mauvais"])
 df = df.dropna(subset=["pm25", "pm25_lag1", "pm25_lag24", "cible_pm25"])
 
-# Decoupage chronologique 80 / 20
-coupure = df["datetime"].quantile(0.8)
-train, test = df[df["datetime"] <= coupure], df[df["datetime"] > coupure]
+# Decoupage chronologique 70 / 15 / 15
+c1, c2 = df["datetime"].quantile(0.70), df["datetime"].quantile(0.85)
+train = df[df["datetime"] <= c1]
+val = df[(df["datetime"] > c1) & (df["datetime"] <= c2)]
+test = df[df["datetime"] > c2]
 train.to_csv("ml/data/train.csv", index=False)
+val.to_csv("ml/data/val.csv", index=False)
 test.to_csv("ml/data/test.csv", index=False)
 print("Lignes brutes :", lignes_brutes, "| apres nettoyage :", len(df))
-print("Train :", len(train), "| Test :", len(test), "| coupure :", coupure)
+print("Train :", len(train), "| Val :", len(val), "| Test :", len(test))
+print("Coupures :", c1, "/", c2)
 print(df["classe"].value_counts())
 
 mlflow.set_tracking_uri("http://localhost:5000")
 mlflow.set_experiment("kan25-preparation-donnees")
 with mlflow.start_run(run_name="prep-openaq-maroc"):
-    mlflow.log_params({"source": "OpenAQ", "stations": 3, "cible": "pm25 h+1", "split": "chronologique 80/20"})
-    mlflow.log_metrics({"lignes_brutes": lignes_brutes, "lignes_propres": len(df), "train": len(train), "test": len(test)})
+    mlflow.log_params({"source": "OpenAQ", "stations": 3, "cible": "pm25 h+1", "split": "chronologique 70/15/15"})
+    mlflow.log_metrics({"lignes_brutes": lignes_brutes, "lignes_propres": len(df), "train": len(train), "val": len(val), "test": len(test)})
     try:
-        mlflow.log_artifact("ml/data/train.csv"); mlflow.log_artifact("ml/data/test.csv")
+        for f in ["train", "val", "test"]:
+            mlflow.log_artifact(f"ml/data/{f}.csv")
     except Exception as e:
         print("Artefacts non envoyes :", e)
 print("OK - run enregistre dans MLflow")
