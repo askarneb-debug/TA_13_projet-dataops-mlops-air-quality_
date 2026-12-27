@@ -90,8 +90,8 @@ except Exception as e:
 # 2. COLLECTE RÉELLE : AIRFLOW (API REST)
 # ---------------------------------------------------------
 airflow_url = os.getenv("AIRFLOW_API_URL", "http://127.0.0.1:8080/api/v1")
-airflow_user = os.getenv("AIRFLOW_USER", "airflow")
-airflow_pass = os.getenv("AIRFLOW_PASSWORD", "airflow")
+airflow_user = os.getenv("AIRFLOW_USER", "admin")
+airflow_pass = os.getenv("AIRFLOW_PASSWORD", "admin")
 
 airflow_available = False
 dags_count = 0

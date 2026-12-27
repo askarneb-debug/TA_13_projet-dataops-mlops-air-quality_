@@ -1,15 +1,28 @@
-import streamlit as st
+import os
+from urllib.parse import quote_plus
 import pandas as pd
 import plotly.express as px
+import streamlit as st
+from dotenv import load_dotenv
 from sqlalchemy import create_engine
-import os
+
+load_dotenv()
 
 st.set_page_config(
     page_title="Air Quality Dashboard",
     layout="wide"
 )
 
-engine = create_engine(os.environ["DATABASE_URL"])
+db_url = os.getenv("DATABASE_URL")
+if not db_url:
+    user = os.getenv("POSTGRES_USER", "air_quality_user")
+    password = quote_plus(os.getenv("POSTGRES_PASSWORD", "postgres"))
+    host = os.getenv("POSTGRES_HOST", "127.0.0.1")
+    port = os.getenv("POSTGRES_PORT", "5432")
+    db = os.getenv("POSTGRES_DB", "air_quality")
+    db_url = f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{db}"
+
+engine = create_engine(db_url)
 
 st.title("🌍 Air Quality Monitoring")
 
