@@ -21,6 +21,7 @@ MLflow doit tourner sur http://localhost:5000 (ou définir `MLFLOW_TRACKING_URI`
 | Fichier | Rôle |
 |---|---|
 | `ml/train.py` | Entraînement, choix des hyperparamètres, enregistrement dans MLflow |
+| `ml/train_pipeline.py` | Même entraînement sur les données PostgreSQL du pipeline |
 | `ml/config_kan26.json` | Graine, seuil d'anomalie et grilles d'hyperparamètres |
 | `ml/test_train.py` | 10 tests fonctionnels, sans Docker ni téléchargement |
 
@@ -48,7 +49,7 @@ MLflow doit tourner sur http://localhost:5000 (ou définir `MLFLOW_TRACKING_URI`
 | Persistance | 0,538 | 0,542 | 0,540 | 0,423 |
 | Régression logistique | 0,594 | 0,510 | 0,549 | 0,419 |
 | **Random Forest** | 0,600 | 0,503 | 0,547 | **0,549** |
-| XGBoost | 0,551 | 0,555 | 0,553 | 0,532 |
+| XGBoost | 0,652 | 0,471 | 0,547 | 0,534 |
 
 | Régression | MAE (µg/m³) | RMSE | R² |
 |---|---|---|---|
@@ -61,6 +62,14 @@ Random Forest est le meilleur candidat des deux tâches. Il classe nettement mie
 ## Dans MLflow
 Un run par modèle, étiqueté `candidat=oui`, contient les paramètres, les métriques, le modèle et trois fichiers (`validation.png`, `importance_variables.csv`, `essais.csv`). Les runs enfants `-essaiN` gardent chaque combinaison testée. Recharger un modèle : `mlflow.sklearn.load_model("runs:/<run_id>/model")`.
 
+## Données PostgreSQL du pipeline
+`python ml/train_pipeline.py` lit `public.air_quality_measurements` (KAN-15), avec la connexion définie dans `.env`. Il enregistre le découpage chronologique 70/15/15 dans `ml/data/pipeline/` et entraîne les mêmes classifieurs dans l'expérience `kan26-pipeline-postgresql`. Tests : `python -m pytest ml/test_train_pipeline.py -v`.
+
+- **Variables** : pm2_5, pm10, no2, o3, temperature, humidity. **Cible** : `is_anomaly`, l'étiquette des règles de KAN-13, pour la mesure en cours.
+- **Référence** : la règle PM2.5 ≥ 50 de KAN-13.
+- **Un F1 proche de 1 est attendu et n'est pas une preuve de qualité.** Le simulateur sépare nettement les pics (PM2.5 de 80 à 160) des valeurs normales (4 à 20), et l'étiquette vient de seuils sur ces mêmes variables. Ce résultat valide la chaîne technique Kafka, Spark, PostgreSQL, MLflow.
+- **Pas de prévision à H+1 ici** : le simulateur tire chaque mesure au hasard, sans lien avec la précédente (`autocorrelation_pm2_5` proche de 0 dans MLflow). Les modèles prédictifs restent donc ceux entraînés sur OpenAQ.
+
 ## Intégration Airflow (KAN-22)
 `entrainer("classification")` renvoie un dictionnaire JSON avec `model_type`, `threshold`, `f1_score` et `run_id`, les clés lues par `MLflowRegistryOperator`. Attention : `threshold` est ici une probabilité et non une valeur de PM2.5. La tâche `evaluate_model` du DAG devra donc être adaptée, et l'image Airflow devra contenir `ml/requirements.txt`.
 
@@ -68,4 +77,4 @@ Un run par modèle, étiqueté `candidat=oui`, contient les paramètres, les mé
 - Les étiquettes viennent d'un seuil : les scores mesurent l'accord avec cette règle, pas la détection d'anomalies réelles vérifiées.
 - Hyperparamètres et seuil de décision sont choisis sur la validation : ses scores sont un peu optimistes. Le test (KAN-27) donnera la mesure juste.
 - La validation couvre surtout l'été (mai à septembre 2026), moins pollué que l'hiver.
-- 3 stations seulement, sans NO2 ni O3. À relancer sur les données PostgreSQL du pipeline.
+- 3 stations seulement, sans NO2 ni O3. Les données du pipeline sont simulées et ne permettent pas de prévision.

@@ -149,10 +149,10 @@ def graphique(tache, titre, y, sortie, decision, chemin):
     plt.close(fig)
 
 
-def importance(pipeline):
+def importance(pipeline, colonnes):
     m = pipeline.named_steps["modele"]
     valeurs = m.feature_importances_ if hasattr(m, "feature_importances_") else np.ravel(m.coef_)
-    s = pd.Series(np.asarray(valeurs, dtype=float), index=FEATURES, name="poids")
+    s = pd.Series(np.asarray(valeurs, dtype=float), index=colonnes, name="poids")
     return s.reindex(s.abs().sort_values(ascending=False).index)
 
 
@@ -200,7 +200,7 @@ def entrainer_famille(famille, tache, grille, donnees, graine, communs):
         mlflow.log_metrics(top["metriques"])
         with tempfile.TemporaryDirectory() as tmp:
             graphique(tache, famille, yv, top["sortie"], top["decision"], f"{tmp}/validation.png")
-            importance(top["pipe"]).to_csv(f"{tmp}/importance_variables.csv")
+            importance(top["pipe"], Xt.columns).to_csv(f"{tmp}/importance_variables.csv")
             pd.DataFrame([{**e["params"], **e["metriques"]} for e in essais]).to_csv(
                 f"{tmp}/essais.csv", index=False)
             mlflow.log_artifacts(tmp)
@@ -212,22 +212,43 @@ def entrainer_famille(famille, tache, grille, donnees, graine, communs):
                 "hyperparametres": top["params"], **top["metriques"]}
 
 
-def reference(tache, seuil, donnees, communs):
-    """Modele de reference : « dans une heure, ce sera comme maintenant » (aucun apprentissage)."""
+def reference(tache, seuil, donnees, communs, nom="baseline_persistance", colonne="pm25",
+              regle="pm25(H+1) = pm25(H)"):
+    """Modele de reference sans apprentissage. Par defaut : « dans une heure, ce sera comme maintenant »."""
     _, _, Xv, yv = donnees
-    sortie = Xv["pm25"].to_numpy()
+    sortie = Xv[colonne].to_numpy()
     # Meme convention stricte (> seuil) que la cible
     decision = float(np.nextafter(seuil, np.inf))
-    with mlflow.start_run(run_name="baseline_persistance") as run:
+    with mlflow.start_run(run_name=nom) as run:
         mlflow.set_tags({"ticket": "KAN-26", "candidat": "reference", "code_version": communs["code_version"]})
         m = {**mesurer(tache, yv, sortie, decision), "training_time": 0.0}
-        mlflow.log_params({"model_name": "baseline_persistance", **communs, "regle": "pm25(H+1) = pm25(H)"})
+        mlflow.log_params({"model_name": nom, **communs, "regle": regle})
         mlflow.log_metrics(m)
         with tempfile.TemporaryDirectory() as tmp:
-            graphique(tache, "baseline_persistance", yv, sortie, decision, f"{tmp}/validation.png")
+            graphique(tache, nom, yv, sortie, decision, f"{tmp}/validation.png")
             mlflow.log_artifacts(tmp)
-        return {"modele": "baseline_persistance", "run_id": run.info.run_id, "seuil_decision": None,
+        return {"modele": nom, "run_id": run.info.run_id, "seuil_decision": None,
                 "hyperparametres": {}, **m}
+
+
+def comparer(tache, grilles, donnees, graine, communs, ref):
+    """Entraine chaque famille de modeles, affiche le tableau et renvoie le meilleur candidat."""
+    resultats = [ref]
+    for famille, grille in grilles.items():
+        print(f"Entrainement : {famille}...")
+        if famille == "xgboost" and importlib.util.find_spec("xgboost") is None:
+            print("  ignore : xgboost n'est pas installe (pip install xgboost)")
+            continue
+        resultats.append(entrainer_famille(famille, tache, grille, donnees, graine, communs))
+
+    cle, sens = SELECTION[tache]
+    meilleur = sens(resultats[1:], key=lambda r: r[cle])
+    colonnes = [c for c in ("precision", "recall", "f1_score", "pr_auc", "mae", "rmse", "r2") if c in meilleur]
+    print(f"\nResultats sur la validation ({tache}) :")
+    print(pd.DataFrame(resultats)[["modele", *colonnes]].round(3).to_string(index=False))
+    print(f"Meilleur candidat selon {cle} : {meilleur['modele']}\n")
+    return {"model_type": meilleur["modele"], "threshold": meilleur["seuil_decision"],
+            "f1_score": meilleur.get("f1_score"), "run_id": meilleur["run_id"], "candidats": resultats}
 
 
 def entrainer(tache="classification", dossier_donnees=DOSSIER / "data",
@@ -257,22 +278,7 @@ def entrainer(tache="classification", dossier_donnees=DOSSIER / "data",
         communs |= {"taux_anomalie_train": round(yt.mean(), 4), "taux_anomalie_val": round(yv.mean(), 4)}
         print(f"Anomalies : {yt.mean():.1%} du train, {yv.mean():.1%} de la validation")
 
-    resultats = [reference(tache, seuil, donnees, communs)]
-    for famille, grille in config[tache].items():
-        print(f"Entrainement : {famille}...")
-        if famille == "xgboost" and importlib.util.find_spec("xgboost") is None:
-            print("  ignore : xgboost n'est pas installe (pip install xgboost)")
-            continue
-        resultats.append(entrainer_famille(famille, tache, grille, donnees, graine, communs))
-
-    cle, sens = SELECTION[tache]
-    meilleur = sens(resultats[1:], key=lambda r: r[cle])
-    colonnes = [c for c in ("precision", "recall", "f1_score", "pr_auc", "mae", "rmse", "r2") if c in meilleur]
-    print(f"\nResultats sur la validation ({tache}) :")
-    print(pd.DataFrame(resultats)[["modele", *colonnes]].round(3).to_string(index=False))
-    print(f"Meilleur candidat selon {cle} : {meilleur['modele']}\n")
-    return {"model_type": meilleur["modele"], "threshold": meilleur["seuil_decision"],
-            "f1_score": meilleur.get("f1_score"), "run_id": meilleur["run_id"], "candidats": resultats}
+    return comparer(tache, config[tache], donnees, graine, communs, reference(tache, seuil, donnees, communs))
 
 
 if __name__ == "__main__":
