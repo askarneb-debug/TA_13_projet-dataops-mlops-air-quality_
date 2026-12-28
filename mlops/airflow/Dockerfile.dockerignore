@@ -1,0 +1,3 @@
+# Seul ce fichier entre dans l'image : ni .env, ni donnees, ni .venv
+*
+!mlops/api/requirements.txt
