@@ -1,0 +1,21 @@
+{
+  "classification": {
+    "gain_min_pr_auc": 0.05,
+    "gain_min_f1": 0.0,
+    "rappel_min": 0.5,
+    "latence_max_ms": 100,
+    "gain_min_champion": 0.01
+  },
+  "regression": {
+    "gain_min_mae": 0.0,
+    "r2_min": 0.5,
+    "latence_max_ms": 100,
+    "gain_min_champion": 0.05
+  },
+  "pipeline": {
+    "gain_min_pr_auc": 0.0,
+    "gain_min_f1": 0.0,
+    "rappel_min": 0.95,
+    "latence_max_ms": 100
+  }
+}

@@ -43,3 +43,4 @@ note.txt
 ml/data/
 ml/eda/
 ml/*.zip
+ml/evaluation/
