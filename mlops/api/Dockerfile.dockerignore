@@ -1,0 +1,6 @@
+# Seuls ces fichiers entrent dans l'image : ni .env, ni donnees, ni .venv
+*
+!ml/*.py
+!mlops/api
+**/__pycache__
+**/test_*.py
