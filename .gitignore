@@ -1,5 +1,45 @@
-mlops/.env
-note.txt
+# Variables d'environnement et secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
 
-ml/data/
+# Environnements virtuels Python
 .venv/
+venv/
+
+# Fichiers temporaires Python
+__pycache__/
+*.py[cod]
+
+# Cache des tests
+.pytest_cache/
+.mypy_cache/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# Journaux d'execution
+*.log
+
+# Fichiers temporaires Windows
+Thumbs.db
+Desktop.ini
+
+# Résultats propres à chaque poste
+preuves/
+docs/rapport/*.aux
+docs/rapport/*.toc
+docs/rapport/*.lof
+docs/rapport/*.out
+docs/rapport/*.pdf
+# la base de données de MlFlow
+mlflow.db
+
+# Apache Airflow logs
+airflow/logs/
+
+note.txt
+ml/data/
+ml/eda/
+ml/*.zip
