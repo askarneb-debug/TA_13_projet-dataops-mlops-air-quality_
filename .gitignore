@@ -38,3 +38,8 @@ mlflow.db
 
 # Apache Airflow logs
 airflow/logs/
+
+note.txt
+ml/data/
+ml/eda/
+ml/*.zip
