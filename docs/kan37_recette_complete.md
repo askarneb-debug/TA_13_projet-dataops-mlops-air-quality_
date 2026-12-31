@@ -2,7 +2,7 @@
 
 **Résultat.** Les six contrôles de `scripts.validate_kan37` réussissent sur une même machine et une même révision. Spark reprend après un arrêt brutal, sans perte ni doublon. Les cinq DAG ont été exécutés et les écrans ont été ouverts sur les données de l'essai.
 
-**Environnement.** Machine Linux isolée (4 cœurs, 15 Go), Docker, Python 3.11, Spark 3.5.8 dans l'image `apache/spark:3.5.8-python3`. Code : `main` (`370e0d4`) fusionné avec la branche de la PR 17 (`872891c`), plus les corrections ci-dessous. Volumes Kafka, PostgreSQL et Airflow vides au départ. Essai préparé avec l'assistant Claude pour Brahim ASKARNE. Il ne remplace pas la revue de l'équipe.
+**Environnement.** Machine Linux isolée (4 cœurs, 15 Go), Docker, Python 3.11, Spark 3.5.8 dans l'image `apache/spark:3.5.8-python3`. Code : `main` (`370e0d4`) fusionné avec la branche de la PR 17 (`872891c`), plus les corrections ci-dessous. Un second passage reprend la révision `280e645` de Boubker (voir plus bas). Volumes Kafka, PostgreSQL et Airflow vides au départ. Essai préparé avec l'assistant Claude pour Brahim ASKARNE. Il ne remplace pas la revue de l'équipe.
 
 ## Contrôles des services
 
@@ -15,7 +15,7 @@
 | MLflow | Champion PM2.5 : version 1 |
 | API | Même version que le champion, 34,4 µg/m³ sur la requête d'exemple |
 
-Tests automatisés : 54 réussis sur 54. Les quatre tests de Spark demandent `PYSPARK_PYTHON`, comme l'indique [kan37.md](kan37.md).
+Tests automatisés : 54 réussis sur 54, puis 59 sur 59 au second passage. Les quatre tests de Spark demandent `PYSPARK_PYTHON`, comme l'indique [kan37.md](kan37.md).
 
 ## Reprise de Spark après un arrêt
 
@@ -29,6 +29,17 @@ Deux lots de 1 000 mesures simulées, cinq capteurs, 10 % de pics, graines 42 pu
 | Après la relance | 2 000 | 2 000 | 178 | 2 000 | 178 |
 
 Le retard est rattrapé en 19 secondes environ, démarrage de Spark compris. `scripts.validate_etl` compte 0 doublon dans les deux topics et 0 message invalide. Kafka garantit une livraison au moins une fois : un autre arrêt pourrait produire un doublon dans un topic. La clé `event_id` l'écarte dans PostgreSQL.
+
+## Second passage avec la révision 280e645
+
+Boubker a ensuite publié sa propre correction du service `spark` et un contrôle plus strict de MLflow et de l'API. Cette PR reprend son `docker-compose.yml` sans modification. Les services ont été relancés avec ses fichiers, sur les mêmes volumes :
+
+- 59 tests réussis sur 59 (`tests` et `mlops/flux/test_flux.py`) ;
+- maître Spark démarré, puis flux repris depuis les points de reprise existants ;
+- 200 nouvelles mesures : 2 200 mesures et 195 alertes au total, dans Kafka comme dans PostgreSQL, sans doublon ;
+- 6 contrôles sur 6 avec le nouveau `scripts.validate_kan37`. L'API et MLflow désignent le même entraînement et la même version 1.
+
+Les DAG et les écrans n'ont pas été rejoués pendant ce second passage.
 
 ## DAG Airflow
 
@@ -48,9 +59,9 @@ L'exécution automatique du 30 décembre attendait des données absentes, comme 
 
 | Problème dans `main` | Correction |
 |---|---|
-| Le service `spark` n'est pas sur le réseau `air-quality-network` : il ne trouve ni Kafka ni PostgreSQL | Réseau ajouté |
-| Le service `spark` utilise `kafka:9092`, réservé au poste hôte | `kafka:29092` |
-| Mot de passe PostgreSQL par défaut dans le service `spark` | Variable obligatoire, comme pour les autres services |
+| Le service `spark` n'est pas sur le réseau `air-quality-network` : il ne trouve ni Kafka ni PostgreSQL | Réseau ajouté (`280e645`) |
+| Le service `spark` utilise `kafka:9092`, réservé au poste hôte | `kafka:29092` (`280e645`) |
+| Mot de passe PostgreSQL par défaut dans le service `spark` | Variable obligatoire, comme pour les autres services (`280e645`) |
 | Le tableau de la qualité de l'air affiche 1 000 mesures au lieu de 2 000, et un nombre d'alertes sur un autre périmètre | Limite relevée à 20 000 avec un message, alertes comptées sur les mesures affichées |
 | Le tableau ML affiche 0 champion dès qu'une version plus récente existe | Lecture de toutes les versions du registre |
 | Aucune liste de dépendances pour les tableaux de bord | `requirements-dashboard.txt` |
