@@ -1,0 +1,341 @@
+% Rapport autonome — Partie Orchestration Apache Airflow (Phase 2, KAN-17 à KAN-23)
+% Compiler deux fois avec pdfLaTeX sur Overleaf. Aucun visuel externe requis.
+\documentclass[a4paper,11pt]{article}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+  \usepackage{lmodern}
+\else
+  \usepackage{fontspec}
+\fi
+\usepackage[french]{babel}
+\usepackage[left=22mm,right=22mm,top=23mm,bottom=23mm,headheight=15pt,headsep=9mm,footskip=12mm]{geometry}
+\usepackage{array,tabularx,booktabs}
+\usepackage{amsmath}
+\usepackage{xcolor,tikz}
+\usetikzlibrary{arrows.meta,babel,positioning}
+\usepackage{caption,fancyhdr}
+\usepackage{hyperref}
+
+\definecolor{ink}{HTML}{132F49}
+\definecolor{sea}{HTML}{006A68}
+\definecolor{mist}{HTML}{EAF5F3}
+\definecolor{pale}{HTML}{EDF2F7}
+\definecolor{slate}{HTML}{41576C}
+\definecolor{warm}{HTML}{AB451D}
+\definecolor{ruleline}{HTML}{BFD0D9}
+
+\hypersetup{
+  colorlinks=true,
+  urlcolor=sea,
+  linkcolor=ink,
+  pdftitle={TA13 - Qualité de l'air : Orchestration Apache Airflow (Phase 2)},
+  pdfauthor={Abdennasser REBHI}
+}
+
+\addto\captionsfrench{%
+  \renewcommand{\contentsname}{Table des matières}%
+  \renewcommand{\listfigurename}{Table des figures}}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\sffamily\bfseries\color{sea}TA13\quad\textbar\quad DATAOPS \& MLOPS}
+\fancyhead[R]{\small\sffamily\color{slate}Orchestration Apache Airflow \quad / \quad Phase 2}
+\fancyfoot[L]{\small\sffamily\color{slate}Abdennasser REBHI \quad / \quad Master IAE}
+\fancyfoot[R]{\small\sffamily\bfseries\color{sea}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{2em}
+\setlength{\abovedisplayskip}{5pt}
+\setlength{\belowdisplayskip}{5pt}
+\renewcommand{\arraystretch}{1.23}
+\captionsetup{font=small,labelfont={bf,sf,color=sea},skip=5pt}
+\setcounter{tocdepth}{2}
+
+\newcommand{\titrestyle}[1]{{\sffamily\bfseries\color{sea}#1}}
+\newcommand{\intertitre}[1]{\par\addvspace{6pt}\noindent
+  {\large\sffamily\bfseries\color{sea}#1}\par\nobreak}
+\newcommand{\chapitre}[2]{\clearpage
+  {\small\sffamily\bfseries\color{sea}#1}\par\nobreak
+  \vspace{-10pt}\section{#2}}
+\newcommand{\noteTA}[2]{\par\addvspace{5pt}
+  \begingroup\setlength{\fboxsep}{9pt}
+  \noindent\colorbox{mist}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{%
+  \small\titrestyle{#1}\enspace #2}}\endgroup\par}
+\DeclareRobustCommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\entete}[1]{\textsf{\textbf{\color{sea}#1}}}
+\newcommand{\pmfine}{PM\textsubscript{2,5}}
+\newcommand{\pmten}{PM\textsubscript{10}}
+\newcommand{\microgrammes}{\ensuremath{\mu\mathrm{g}/\mathrm{m}^{3}}}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\begin{document}
+\color{ink}
+
+% ============================================================
+% PAGE DE GARDE
+% ============================================================
+\begin{titlepage}
+\thispagestyle{empty}
+\sffamily
+{\color{sea}\rule{\linewidth}{2.2pt}}\par
+\vspace{4mm}
+{\large\bfseries Master Intelligence Artificielle Embarquée (Master IAE)}\par
+{\large Module DataOps \& MLOps \hfill 2026--2027}\par
+\vspace{22mm}
+{\large\bfseries\color{sea}PROJET INTÉGRATEUR \quad / \quad GROUPE TA13}\par
+\vspace{4mm}
+{\fontsize{30}{36}\selectfont\bfseries Qualité de l'air\\[2pt]
+et détection d'anomalies\\[2pt]en temps réel\par}
+\vspace{7mm}
+{\LARGE\color{sea}Orchestration des pipelines DataOps \& MLOps\\[3pt]avec Apache Airflow\par}
+\vspace{8mm}
+{\large Rapport technique \quad / \quad Phase 2 (KAN-17 à KAN-23)}\par
+\vfill
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,
+  box/.style={rounded corners=3pt,fill=mist,draw=sea,minimum height=0.85cm,
+    text width=2.55cm,align=center,font=\scriptsize\sffamily\bfseries,inner sep=3pt},
+  arr/.style={-{Stealth[length=2mm]},line width=0.9pt,draw=sea}]
+  \node[box] (s) at (0,0) {Sensors\\(reschedule)};
+  \node[box] (q) at (3.2,0) {Extraction \&\\Qualité};
+  \node[box] (m) at (6.4,0) {Entraînement \&\\MLflow};
+  \node[box] (p) at (9.6,0) {Promotion \&\\Alerting};
+  \draw[arr] (s)--(q);
+  \draw[arr] (q)--(m);
+  \draw[arr] (m)--(p);
+\end{tikzpicture}
+\end{center}
+{\small\color{slate}Chaîne d'orchestration quotidienne : synchronisation, contrôle qualité, cycle de vie ML et traçabilité PostgreSQL.}\par
+\vspace{12mm}
+
+\begin{tabularx}{\linewidth}{@{}L{38mm}Y@{}}
+\entete{Contribution} & Abdennasser REBHI\\
+\entete{Encadrement} & Pr. Yasmine LAMARI\\
+\entete{Périmètre Jira} & KAN-17 à KAN-23 (fusionné via PR~\#7 sur \code{main})\\
+\entete{Revue d'intégration} & Validation de la PR~\#13 (KAN-30 : \code{ml_lifecycle_dag.py})\\
+\entete{Version} & 31 décembre 2026
+\end{tabularx}
+\vspace{6mm}\par
+{\color{sea}\rule{\linewidth}{1.1pt}}
+\end{titlepage}
+
+\setcounter{page}{2}
+\tableofcontents
+\listoffigures
+
+% ============================================================
+% INTRODUCTION & PERIMETRE
+% ============================================================
+\intertitre{Question technique}
+Comment orchestrer de manière fiable, idempotente et observable l'ensemble des traitements quotidiens de qualité de l'air — depuis l'attente des données issues du streaming jusqu'au contrôle qualité, à l'entraînement, au suivi MLflow et à la promotion conditionnelle d'un modèle — sans bloquer les ressources d'exécution ni introduire de doublons lors des reprises historiques\,?
+
+\intertitre{Périmètre et articulation avec les autres phases}
+Cette contribution couvre intégralement la \textbf{Phase~2 : Orchestration avec Apache Airflow} (tickets Jira \code{KAN-17} à \code{KAN-23}, fusionnés sur la branche \code{main} via la PR~\#7 le 25 décembre 2026). Elle s'appuie en amont sur l'infrastructure Kafka/PostgreSQL (Phase~1, Boubker) et les traitements ETL/Spark (Abdelaaziz), et s'interface en aval avec le registre MLflow et le cycle de vie ML (Brahim, PR~\#13 / \code{KAN-30}) ainsi qu'avec les tableaux de bord DataOps (Hamid, PR~\#8).
+
+\noteTA{Alignement sur les livrables attendus.}{Ce document suit strictement la structure exigée pour le Livrable~2 : architecture détaillée, justification des choix techniques, métriques de performance et de fiabilité, ainsi que pistes d'amélioration. Tous les noms de DAGs, opérateurs, tables SQL et paramètres reflètent l'état exact du dépôt \code{TA_13_projet-dataops-mlops-air-quality_}.}
+
+% ============================================================
+% CHAPITRE 1 : KAN-17
+% ============================================================
+\chapitre{KAN-17}{Architecture d'orchestration et déploiement Docker Compose}
+
+L'orchestrateur Apache Airflow est intégré directement dans le fichier \code{docker-compose.yml} commun au projet, sur le réseau Docker interne \code{air-quality-network}. L'image retenue est \code{apache/airflow:2.10.4-python3.11}, partagée entre les différents conteneurs via une ancre YAML (\code{x-airflow-common}) afin d'éviter toute divergence de configuration entre le planificateur, l'interface web et l'initialisation.
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,
+  nodebox/.style={rounded corners=3pt,fill=mist,draw=sea,minimum height=1.0cm,
+    text width=3.5cm,align=center,font=\small\sffamily,inner sep=3pt},
+  extbox/.style={nodebox,fill=pale,draw=slate},
+  flow/.style={-{Stealth[length=2mm]},line width=0.9pt,draw=sea},
+  dash/.style={flow,dashed,draw=slate}]
+  \node[extbox] (pg) at (0,0) {\textbf{PostgreSQL Métier}\\\code{postgres:5432}\\(\code{air_quality})};
+  \node[nodebox] (sched) at (5.1,0) {\textbf{Airflow Scheduler}\\\code{LocalExecutor}\\Healthcheck \code{:8974}};
+  \node[nodebox] (web) at (10.2,0) {\textbf{Airflow Webserver}\\UI \& API REST\\\code{127.0.0.1:8080}};
+  \node[nodebox] (meta) at (5.1,-2.1) {\textbf{Airflow Metadata DB}\\\code{airflow-postgres:5432}\\(\code{postgres:17})};
+  \node[nodebox] (init) at (10.2,-2.1) {\textbf{Airflow Init}\\\code{db migrate} \& Admin\\(\code{restart: "no"})};
+  \node[extbox] (mlf) at (0,-2.1) {\textbf{MLflow / Alertes}\\REST \code{:5000}\\Slack \& SMTP};
+
+  \draw[flow] (sched)--(pg);
+  \draw[flow] (sched)--(meta);
+  \draw[flow] (web)--(meta);
+  \draw[flow] (init)--(meta);
+  \draw[dash] (sched)--(mlf);
+\end{tikzpicture}
+\captionof{figure}{Architecture Docker Compose de la brique Apache Airflow sur \code{air-quality-network}.}
+\label{fig:airflow-arch}
+\end{center}
+
+\intertitre{Inventaire des services, ports et volumes}
+{\small
+\begin{tabularx}{\linewidth}{@{}L{34mm}L{34mm}L{30mm}Y@{}}
+\toprule
+\entete{Service} & \entete{Image / Exécution} & \entete{Port / Réseau} & \entete{Rôle principal}\\
+\midrule
+\code{airflow-postgres} & \code{postgres:17-bookworm} & Interne \code{:5432} & Base de métadonnées Airflow isolée (\code{airflow_postgres_data}).\\
+\code{airflow-init} & \code{airflow:2.10.4} & Interne & Migration du schéma (\code{airflow db migrate}) et création du compte Admin.\\
+\code{airflow-webserver} & \code{airflow:2.10.4} & \code{127.0.0.1:8080} & Interface web et API REST (healthcheck \code{/health}).\\
+\code{airflow-scheduler} & \code{airflow:2.10.4} & Interne \code{:8974} & Planification et exécution des tâches via \code{LocalExecutor}.\\
+\bottomrule
+\end{tabularx}}
+
+\intertitre{Justification des choix techniques}
+\begin{itemize}
+  \item \textbf{Séparation stricte des bases PostgreSQL} : dédier un conteneur \code{airflow-postgres} aux métadonnées d'Airflow (états des DAGs, XCom, journaux de planification) évite toute contention de verrous et toute pollution du schéma métier \code{air_quality}.
+  \item \textbf{Exécuteur \code{LocalExecutor}} : offre un parallélisme réel entre tâches sur un poste local sans imposer le surcoût opérationnel d'un broker Redis/RabbitMQ ni de workers Celery séparés.
+  \item \textbf{Démarrage ordonné et déterministe} : les directives \code{depends_on} avec \code{service_healthy} (PostgreSQL) et \code{service_completed_successfully} (\code{airflow-init}) garantissent que le serveur web et le planificateur ne démarrent jamais sur une base non migrée.
+  \item \textbf{Sécurité et hygiène par défaut} : \code{LOAD_EXAMPLES=false}, \code{DAGS_ARE_PAUSED_AT_CREATION=true}, liaison locale \code{127.0.0.1:8080}, et variables sensibles injectées depuis \code{.env} avec garde-fous de présence obligatoire (\code{:?requis}).
+\end{itemize}
+
+% ============================================================
+% CHAPITRE 2 : KAN-18 & KAN-19
+% ============================================================
+\chapitre{KAN-18 \quad KAN-19}{Pipeline quotidien et Sensors personnalisés}
+
+Le cœur de l'orchestration repose sur le DAG \code{air_quality_daily_pipeline} (\code{airflow/dags/air_quality_daily_dag.py}), planifié quotidiennement (\code{@daily}, \code{start_date=2026-12-15}, \code{catchup=False}, \code{max_active_runs=1}, \code{retries=1} avec un délai de 2~minutes). Il enchaîne douze tâches couvrant la vérification de connectivité, la synchronisation événementielle, la validation de qualité, le cycle ML et la journalisation.
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,
+  t/.style={rounded corners=2.5pt,fill=mist,draw=sea,minimum height=0.72cm,
+    text width=2.85cm,align=center,font=\scriptsize\sffamily,inner sep=2.5pt},
+  br/.style={t,fill=pale,draw=warm},
+  arr/.style={-{Stealth[length=1.8mm]},line width=0.8pt,draw=sea}]
+  % Ligne 1
+  \node[t] (pg)   at (0,0)     {\code{check_postgres}\\\code{_connection}};
+  \node[t] (s1)   at (3.5,0)   {\code{wait_for_new}\\\code{_data} (Sensor)};
+  \node[t] (s2)   at (7.0,0)   {\code{wait_for_streaming}\\\code{_completion}};
+  \node[t] (ext)  at (10.5,0)  {\code{extract_daily}\\\code{_data}};
+  % Ligne 2
+  \node[t] (val)  at (10.5,-1.55) {\code{validate_data}\\\code{_quality}};
+  \node[t] (trn)  at (7.0,-1.55)  {\code{train_anomaly}\\\code{_model}};
+  \node[t] (evl)  at (3.5,-1.55)  {\code{evaluate_model}\\(F1, Préc., Rap.)};
+  \node[t] (mlf)  at (0,-1.55)    {\code{log_to_mlflow}\\\code{_registry}};
+  % Ligne 3
+  \node[br] (cmp) at (0,-3.2)     {\code{compare_with}\\\code{_production}};
+  \node[t]  (pro) at (4.2,-2.65)  {\code{promote_model}\\(si F1 $\ge 0{,}75$)};
+  \node[t]  (skp) at (4.2,-3.75)  {\code{skip_promotion}\\(sinon)};
+  \node[t,text width=4.5cm] (sum) at (9.6,-3.2) {\code{pipeline_summary}\\{\tiny(\code{NONE_FAILED_MIN_ONE_SUCCESS})}};
+
+  \draw[arr] (pg)--(s1);
+  \draw[arr] (s1)--(s2);
+  \draw[arr] (s2)--(ext);
+  \draw[arr] (ext)--(val);
+  \draw[arr] (val)--(trn);
+  \draw[arr] (trn)--(evl);
+  \draw[arr] (evl)--(mlf);
+  \draw[arr] (mlf)--(cmp);
+  \draw[arr] (cmp.east)|-(pro.west);
+  \draw[arr] (cmp.east)|-(skp.west);
+  \draw[arr] (pro.east)|-(sum.west);
+  \draw[arr] (skp.east)|-(sum.west);
+\end{tikzpicture}
+\captionof{figure}{Graphe orienté acyclique (DAG) du pipeline quotidien \code{air_quality_daily_pipeline}.}
+\label{fig:daily-dag}
+\end{center}
+
+\intertitre{Contrôle de qualité physique des mesures (\code{validate_data_quality})}
+Avant tout apprentissage, les mesures extraites de \code{air_quality_measurements} sont contrôlées en complétude (absence de valeurs nulles) et confrontées à des bornes physiques réalistes :
+
+{\small
+\begin{tabularx}{\linewidth}{@{}L{32mm}L{34mm}L{32mm}Y@{}}
+\toprule
+\entete{Indicateur} & \entete{Plage valide} & \entete{Unité} & \entete{Objectif du contrôle}\\
+\midrule
+\pmfine{} & $[0{,}0;\; 1000{,}0]$ & \microgrammes{} & Rejet des valeurs négatives ou aberrations capteurs.\\
+\pmten{} & $[0{,}0;\; 1500{,}0]$ & \microgrammes{} & Cohérence des particules grossières.\\
+$\mathrm{NO}_2$ et $\mathrm{O}_3$ & $[0{,}0;\; 1000{,}0]$ & \microgrammes{} & Validation des polluants gazeux.\\
+Température & $[-50{,}0;\; 65{,}0]$ & $^\circ\mathrm{C}$ & Plage météorologique admissible.\\
+Humidité relative & $[0{,}0;\; 100{,}0]$ & $\%$ & Bornes physiques strictes de saturation.\\
+\bottomrule
+\end{tabularx}}
+
+\intertitre{Sensors personnalisés en mode \code{reschedule} (KAN-19)}
+Deux capteurs dédiés ont été implémentés dans \code{airflow/plugins/air_quality_sensors.py} en héritant de \code{BaseSensorOperator} :
+\begin{itemize}
+  \item \code{AirQualityDataAvailabilitySensor} : vérifie la disponibilité d'au moins \code{min_records} mesures (par défaut~1) pour la date logique \texttt{\{\{ ds \}\}} dans la table PostgreSQL \code{air_quality_measurements} avant d'autoriser l'extraction.
+  \item \code{StreamingCompletionSensor} : contrôle la fin effective de l'alimentation issue du flux streaming dans \code{etl_streaming_status} (statut \code{COMPLETED}, \code{SUCCESS} ou \code{DONE}) pour la fenêtre courante.
+\end{itemize}
+Le choix du mode \code{reschedule} (avec \code{poke_interval=30~s} et \code{timeout=600~s}) est déterminant : contrairement au mode \code{poke} qui immobilise un slot d'exécution pendant toute l'attente, \code{reschedule} libère immédiatement le worker entre deux sondages et prévient tout phénomène de famine (\textit{worker deadlock}). Le paramètre \code{allow_fallback_when_table_missing}, piloté par la variable d'environnement \code{AIRFLOW_STRICT_SENSORS}, permet de basculer entre un mode pré-intégration permissif et un mode strict de production.
+
+% ============================================================
+% CHAPITRE 3 : KAN-20 & KAN-21
+% ============================================================
+\chapitre{KAN-20 \quad KAN-21}{Backfill idempotent et alerting multi-canal}
+
+\intertitre{Reprise historique sans doublon : \code{air_quality_historical_backfill} (KAN-20)}
+Pour recalculer des agrégats journaliers sur des périodes passées (suite à une correction ETL ou une interruption de service), le DAG \code{air_quality_historical_backfill} (\code{airflow/dags/air_quality_backfill_dag.py}, planifié en \code{@daily}, \code{start_date=2026-12-10}, \code{catchup=False}, \code{max_active_runs=1}, \code{retries=1} à 1~minute) s'exécute en trois étapes séquentielles :
+\begin{enumerate}
+  \item \code{ensure_backfill_table} : crée de manière idempotente la table \code{air_quality_daily_summary} avec la clé primaire composite \code{PRIMARY KEY (period_date, sensor_id)}.
+  \item \code{recompute_historical_period} : agrège les mesures de la date logique \code{ds} (\code{avg_pm2_5}, \code{max_pm2_5}, \code{avg_pm10}, \code{anomaly_count}, \code{sample_count}) et applique une instruction SQL \code{INSERT ... ON CONFLICT (period_date, sensor_id) DO UPDATE}, garantissant qu'une ré-exécution sur la même date met à jour la synthèse sans créer de doublon.
+  \item \code{verify_no_duplicates} : contrôle explicitement par requête SQL que \code{COUNT(*) = COUNT(DISTINCT sensor_id)} et que le volume agrégé est non nul pour \code{period_date = ds} avant de valider la tâche.
+\end{enumerate}
+
+\intertitre{Alerting automatique sur échec : Slack, SMTP et journal PostgreSQL (KAN-21)}
+Toutes les tâches des DAGs d'exploitation sont associées au callback \code{on_failure_callback = notify_task_failure}, défini dans \code{airflow/plugins/air_quality_alerts.py}. En cas d'échec d'une tâche, ce gestionnaire centralisé exécute successivement :
+\begin{itemize}
+  \item \textbf{Notification Slack (\code{send_slack_failure_alert})} : envoi d'un payload structuré vers le webhook \code{SLACK_WEBHOOK_URL} (canal par défaut \texttt{\#alertes-airflow} via \code{SLACK_ALERT_CHANNEL}, identifiant du DAG, tâche en erreur, \code{run_id}, horodatage et lien vers les journaux), avec un timeout borné à 10~secondes et un mode simulation journalisé si le webhook n'est pas défini.
+  \item \textbf{Notification courriel (\code{send_email_failure_alert})} : relais SMTP configurable (\code{SMTP_HOST}, port par défaut \code{587}) avec timeout de 10~secondes.
+  \item \textbf{Traçabilité persistante (\code{_record_alert_log})} : chaque tentative d'envoi (succès, simulation ou erreur réseau) est enregistrée dans la table PostgreSQL \code{airflow_alert_logs} (\code{id}, \code{dag_id}, \code{task_id}, \code{run_id}, \code{channel}, \code{status}, \code{details}, \code{created_at}).
+\end{itemize}
+
+Pour valider ce mécanisme de bout en bout sans perturber la production, un DAG dédié (\code{air_quality_alert_failure_test}, \code{schedule=None}, \code{retries=0}) provoque volontairement une exception critique afin de vérifier la réception effective sur Slack (preuve archivée dans \code{preuves/airflow/kan21_slack_alert_20261221.png}) et l'insertion correspondante dans \code{airflow_alert_logs}.
+
+% ============================================================
+% CHAPITRE 4 : KAN-22 & KAN-23
+% ============================================================
+\chapitre{KAN-22 \quad KAN-23}{Intégration MLflow, validation et métriques}
+
+\intertitre{Opérateur personnalisé \code{MLflowRegistryOperator} (KAN-22)}
+Implémenté dans \code{airflow/plugins/mlflow_operator.py} en héritant de \code{BaseOperator}, cet opérateur découple l'orchestration Airflow de l'API REST de MLflow (\code{http://mlflow:5000}) via \code{_mlflow_request} (\code{timeout=8}~s). Il crée ou résout l'expérience \code{ta13_air_quality_airflow}, ouvre un run (\code{airflow_<ds>}), journalise en lot (\code{runs/log-batch}) les paramètres et métriques du modèle candidat (\code{air_quality_anomaly_detector}) et enregistre la version dans le Model Registry.
+
+Le paramètre \code{fail_on_unreachable=False} garantit un mode dégradé contrôlé lorsque le service MLflow n'est pas encore démarré dans l'environnement local. Par ailleurs, la revue technique et l'approbation de la PR~\#13 (\code{KAN-30}) ont permis de valider l'extension de cet opérateur (ajout de l'horodatage \code{timestamp} sur les métriques et clôture propre du run en statut \code{FINISHED} afin d'éviter les erreurs HTTP~400) ainsi que son intégration dans le DAG \code{ml_lifecycle_dag.py}.
+
+\intertitre{Schéma de persistance PostgreSQL géré par Airflow}
+{\small
+\begin{tabularx}{\linewidth}{@{}L{44mm}L{38mm}Y@{}}
+\toprule
+\entete{Table PostgreSQL} & \entete{Clé primaire} & \entete{Contenu et rôle opérationnel}\\
+\midrule
+\code{airflow_pipeline_runs} & \code{run_date} (PK) & Journal quotidien : \code{dag_run_id}, \code{records_checked}, \code{quality_status}, \code{candidate_f1}, booléen \code{promoted}, \code{updated_at}.\\
+\code{air_quality_daily_summary} & \code{(period_date, sensor_id)} (PK) & Synthèses journalières recalculées par backfill (\code{avg_pm2_5}, \code{max_pm2_5}, \code{avg_pm10}, \code{anomaly_count}, \code{sample_count}) via upsert sans doublons.\\
+\code{airflow_alert_logs} & \code{id} (\code{SERIAL PK}) & Historique complet des alertes Slack/SMTP émises sur échec (\code{dag_id}, \code{task_id}, \code{run_id}, \code{channel}, \code{status}, \code{details}, \code{created_at}).\\
+\bottomrule
+\end{tabularx}}
+
+\intertitre{Métriques opérationnelles, seuils et couverture de tests (KAN-23)}
+La qualité logicielle de la brique Airflow est vérifiée par \textbf{6 tests unitaires répartis sur 3 suites} dans \code{tests/} (tous passants) : \code{test_airflow_dag.py} (intégrité syntaxique et structure du DAG quotidien), \code{test_airflow_sensors.py} (définition des sensors, timeouts et mode \code{reschedule}), et \code{test_airflow_phase2_complete.py} (couverture transverse du backfill SQL idempotent, des alertes multi-canaux et de l'opérateur MLflow).
+
+{\small
+\begin{tabularx}{\linewidth}{@{}L{50mm}L{34mm}Y@{}}
+\toprule
+\entete{Indicateur / Paramètre} & \entete{Valeur configurée} & \entete{Impact mesuré / garanti}\\
+\midrule
+Seuil de promotion ML (\code{AIR_QUALITY_MIN_F1}) & $\text{F1} \ge 0{,}75$ & Empêche la promotion en production d'un modèle dégradé.\\
+Sondage Sensors (\code{poke_interval} / \code{timeout}) & $30\text{ s}$ / $600\text{ s}$ & Attente bornée à 10~min max sans blocage de slot (\code{reschedule}).\\
+Politique de reprise (\code{retries} / \code{retry_delay}) & $1$ essai / $2\text{ min}$ (daily) & Absorbe les coupures réseau transitoires avant d'alerter (1~min pour le backfill).\\
+Timeout API MLflow / Alertes & $8\text{ s}$ / $10\text{ s}$ & Prévient tout blocage prolongé du scheduler en cas de panne externe.\\
+Contrôle des doublons Backfill & $0$ doublon & Garanti par \code{ON CONFLICT DO UPDATE} + tâche \code{verify_no_duplicates}.\\
+Couverture de tests automatisés & $6/6$ réussis & Validation rapide ($<0{,}1\text{ s}$) des DAGs, sensors, backfill, alertes et MLflow.\\
+\bottomrule
+\end{tabularx}}
+
+% ============================================================
+% CHAPITRE 5 : LIMITES ET AMELIORATIONS
+% ============================================================
+\chapitre{PERSPECTIVES}{Limites identifiées et améliorations possibles}
+
+Si l'architecture déployée répond pleinement aux exigences de la Phase~2 et aux besoins d'un environnement de démonstration local, quatre évolutions prioritaires sont identifiées pour un passage en production industrielle :
+\begin{enumerate}
+  \item \textbf{Montée en charge de l'exécuteur} : remplacer \code{LocalExecutor} par \code{CeleryExecutor} ou \code{KubernetesExecutor} afin d'isoler chaque tâche dans son propre pod/conteneur et d'absorber la montée en volume des capteurs IoT.
+  \item \textbf{Activation du mode strict de bout en bout} : passer \code{AIRFLOW_STRICT_SENSORS=true} et \code{fail_on_unreachable=True} sur \code{MLflowRegistryOperator} dès la fusion complète des PRs MLOps (PR~\#4, \#5 et \#9 à \#13) sur \code{main}.
+  \item \textbf{Gestion centralisée des secrets} : substituer au fichier \code{.env} local un gestionnaire dédié (HashiCorp Vault ou Docker Secrets) couplé au backend de secrets natif d'Airflow.
+  \item \textbf{Observabilité et métriques système} : exposer les métriques StatsD/Prometheus d'Airflow (latence de planification, durée par tâche, taux d'échec) dans les tableaux de bord Grafana/DataOps existants pour corréler santé applicative et santé infrastructure.
+\end{enumerate}
+
+\end{document}
