@@ -1,0 +1,26 @@
+# Complete le docker-compose.yml principal, sans le modifier. Depuis la racine du depot :
+#   docker compose -f docker-compose.yml -f mlops/airflow/docker-compose.airflow-ml.yml up -d --build airflow-scheduler
+# Le planificateur (LocalExecutor) execute les taches : lui seul a besoin de ml/ et du reseau de MLflow.
+services:
+  airflow-scheduler:
+    image: ta13-airflow-ml
+    build:
+      context: .
+      dockerfile: mlops/airflow/Dockerfile
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      API_URL: http://api:8000
+      # Sans ces limites, une panne de MLflow bloque la tache pendant plusieurs minutes
+      MLFLOW_HTTP_REQUEST_MAX_RETRIES: "2"
+      MLFLOW_HTTP_REQUEST_TIMEOUT: "30"
+    volumes:
+      - ./ml:/opt/airflow/ml:ro
+    networks:
+      - air-quality-network
+      - mlops
+
+networks:
+  # Reseau cree par mlops/docker-compose.yml : lancer MLflow et l'API avant
+  mlops:
+    name: air-quality-network
+    external: true

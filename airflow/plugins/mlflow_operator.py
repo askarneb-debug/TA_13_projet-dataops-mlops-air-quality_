@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 import urllib.error
 import urllib.request
 from typing import Any
@@ -122,7 +123,11 @@ class MLflowRegistryOperator(BaseOperator):
         run_resp = self._mlflow_request(
             "/api/2.0/mlflow/runs/create",
             method="POST",
-            payload={"experiment_id": experiment_id, "run_name": f"airflow_{self.run_date}"},
+            payload={
+                "experiment_id": experiment_id,
+                "run_name": f"airflow_{self.run_date}",
+                "start_time": int(time.time() * 1000),
+            },
         )
         run_id = run_resp["run"]["info"]["run_id"]
         result["mlflow_run_id"] = run_id
@@ -133,7 +138,7 @@ class MLflowRegistryOperator(BaseOperator):
             {"key": "threshold", "value": str(model_info.get("threshold", ""))},
         ]
         metric_entries = [
-            {"key": k, "value": float(v)}
+            {"key": k, "value": float(v), "timestamp": int(time.time() * 1000)}
             for k, v in metrics.items()
             if isinstance(v, (int, float))
         ]
@@ -141,6 +146,12 @@ class MLflowRegistryOperator(BaseOperator):
             "/api/2.0/mlflow/runs/log-batch",
             method="POST",
             payload={"run_id": run_id, "params": params, "metrics": metric_entries},
+        )
+
+        self._mlflow_request(
+            "/api/2.0/mlflow/runs/update",
+            method="POST",
+            payload={"run_id": run_id, "status": "FINISHED", "end_time": int(time.time() * 1000)},
         )
 
         # 3. Verifier / creer le modele dans MLflow Model Registry

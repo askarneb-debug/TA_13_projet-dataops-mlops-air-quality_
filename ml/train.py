@@ -157,7 +157,10 @@ def importance(pipeline, colonnes):
 
 
 def version_code():
-    """Commit git courant, suivi de -modifie si des fichiers suivis ont change."""
+    """Commit git courant, suivi de -modifie si des fichiers suivis ont change.
+
+    Dans Airflow, il n'y a pas de depot git : une empreinte des scripts de ml/ identifie le code.
+    """
     def git(*args):
         return subprocess.run(["git", *args], cwd=DOSSIER, capture_output=True, text=True,
                               check=True).stdout.strip()
@@ -165,7 +168,8 @@ def version_code():
         return git("rev-parse", "--short", "HEAD") + (
             "-modifie" if git("status", "--porcelain", "--untracked-files=no") else "")
     except (OSError, subprocess.CalledProcessError):
-        return "inconnue"
+        contenu = b"".join(f.read_bytes().replace(b"\r\n", b"\n") for f in sorted(DOSSIER.glob("*.py")))
+        return "scripts-" + hashlib.sha256(contenu).hexdigest()[:12]
 
 
 # ---------------------------------------------------------------- entrainement
