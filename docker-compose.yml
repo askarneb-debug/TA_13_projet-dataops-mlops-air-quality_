@@ -91,8 +91,7 @@ services:
       timeout: 15s
       retries: 10
       start_period: 40s
-
-  # Maître Spark. Le consommateur local[2] se lance séparément.
+  # Spark - Stockage des donnees metier (Qualite de l'air)
   spark:
     image: apache/spark:3.5.8-python3
     container_name: ta13-air-quality-spark-1
@@ -103,9 +102,7 @@ services:
       - POSTGRES_DB=${POSTGRES_DB:-air_quality}
       - POSTGRES_USER=${POSTGRES_USER:-air_quality_user}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD requis}
-      - KAFKA_BOOTSTRAP_SERVERS=${KAFKA_INTERNAL_BOOTSTRAP_SERVERS:-kafka:29092}
-    networks:
-      - air-quality-network
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
     ports:
       - "127.0.0.1:8081:8080"
     volumes:
@@ -113,8 +110,10 @@ services:
     working_dir: /app
     command: >
       bash -c "pip install --no-cache-dir psycopg[binary] psycopg2-binary python-dotenv &&
-               exec /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
-               --host spark --port 7077 --webui-port 8080"
+               /opt/spark/sbin/start-master.sh -p 7077 --webui-port 8080 &&
+               tail -f /dev/null"
+    networks:
+      - air-quality-network
     depends_on:
       postgres:
         condition: service_healthy
