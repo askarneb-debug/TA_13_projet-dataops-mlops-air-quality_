@@ -88,6 +88,32 @@ services:
       timeout: 15s
       retries: 10
       start_period: 40s
+  # Spark - Stockage des donnees metier (Qualite de l'air)
+  spark:
+    image: apache/spark:3.5.8-python3
+    container_name: ta13-air-quality-spark-1
+    user: root
+    environment:
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=${POSTGRES_DB:-air_quality}
+      - POSTGRES_USER=${POSTGRES_USER:-air_quality_user}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - .:/app
+    working_dir: /app
+    command: >
+      bash -c "pip install --no-cache-dir psycopg[binary] psycopg2-binary python-dotenv &&
+               /opt/spark/sbin/start-master.sh -p 7077 --webui-port 8080 &&
+               tail -f /dev/null"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
 
   # PostgreSQL - Stockage des donnees metier (Qualite de l'air)
   postgres:
