@@ -1,0 +1,59 @@
+% Version autonome de la partie Machine Learning.
+% Compiler ce fichier avec pdfLaTeX et BibTeX (Overleaf ou latexmk -pdf main_ml_brahim.tex).
+\documentclass[a4paper,11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[french]{babel}
+\usepackage[left=22mm,right=22mm,top=23mm,bottom=23mm,headheight=15pt]{geometry}
+\usepackage{graphicx,booktabs,tabularx,amsmath,xcolor,caption,fancyhdr}
+\usepackage[section]{placeins}
+\usepackage{hyperref}
+% Mêmes couleurs que docs/rapport/main.tex
+\definecolor{ink}{HTML}{132F49}
+\definecolor{sea}{HTML}{006A68}
+\definecolor{slate}{HTML}{41576C}
+\hypersetup{colorlinks=true,urlcolor=sea,linkcolor=ink,citecolor=sea,
+  pdftitle={TA13 - Cycle de vie Machine Learning avec MLflow},pdfauthor={Brahim ASKARNE}}
+\addto\captionsfrench{\renewcommand{\listfigurename}{Table des figures}}
+\captionsetup{font=small,labelfont={bf,color=sea},skip=5pt}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\bfseries\color{sea}TA13 \quad|\quad DATAOPS \& MLOPS}
+\fancyhead[R]{\small\color{slate}Qualité de l'air \quad/\quad Phase 3}
+\fancyfoot[L]{\small\color{slate}Brahim ASKARNE \quad/\quad MIAE}
+\fancyfoot[R]{\small\bfseries\color{sea}\thepage}
+\setlength{\parskip}{4pt}\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.15}
+\renewcommand{\topfraction}{0.9}\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}\renewcommand{\floatpagefraction}{0.75}
+\setcounter{topnumber}{4}\setcounter{totalnumber}{6}
+\begin{document}
+\begin{titlepage}
+\setlength{\parindent}{0pt}\sffamily\raggedright\hyphenpenalty=10000
+{\color{sea}\rule{\linewidth}{2.2pt}}\par\vspace{4mm}
+{\large\bfseries Master Intelligence Artificielle Embarquée (MIAE)}\par
+{\large Module DataOps \& MLOps \hfill 2026--2027}\par
+\vspace{35mm}
+{\large\bfseries\color{sea}PROJET INTÉGRATEUR \quad/\quad GROUPE TA13}\par\vspace{5mm}
+{\fontsize{30}{36}\selectfont\bfseries\color{ink}Qualité de l'air et détection\\ d'anomalies en temps réel\par}
+\vspace{8mm}
+{\LARGE\color{sea}Cycle de vie Machine Learning avec MLflow\par}
+\vspace{8mm}{\large Rapport technique \quad/\quad Phase 3}\par
+\vfill
+\begin{tabular}{@{}p{38mm}l@{}}
+\textbf{\color{sea}Contribution} & Brahim ASKARNE\\
+\textbf{\color{sea}Encadrement} & Pr. Yasmine LAMARI\\
+\textbf{\color{sea}Périmètre Jira} & KAN-24 à KAN-30\\
+\textbf{\color{sea}Version} & 31 décembre 2026
+\end{tabular}\par\vspace{6mm}
+{\color{sea}\rule{\linewidth}{1.1pt}}
+\end{titlepage}
+\setcounter{page}{2}
+\tableofcontents
+\listoffigures
+\listoftables
+\clearpage
+\input{partie_ml}
+\bibliographystyle{unsrt}
+\bibliography{references_ml}
+\end{document}

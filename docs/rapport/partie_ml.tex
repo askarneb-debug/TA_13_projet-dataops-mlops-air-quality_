@@ -1,0 +1,503 @@
+% ---------------------------------------------------------------------
+% Phase 3 : cycle de vie Machine Learning (KAN-24 à KAN-30)
+% Auteur : Brahim ASKARNE
+%
+% Pour l'inclure dans le rapport commun : \input{partie_ml}
+% Extensions utilisées : graphicx, booktabs, tabularx, amsmath, xcolor, hyperref
+% Fichiers à copier avec lui : figures_ml/ et references_ml.bib
+% ---------------------------------------------------------------------
+\providecommand{\code}[1]{\texttt{\detokenize{#1}}}
+\providecommand{\pmfine}{PM\textsubscript{2,5}}
+\providecommand{\microgrammes}{\ensuremath{\mu\mathrm{g}/\mathrm{m}^{3}}}
+
+\section{Gestion du cycle de vie Machine Learning avec MLflow}
+\label{sec:ml}
+
+Cette partie présente la phase~3 du projet : préparer les données, entraîner et comparer des modèles, choisir celui qui mérite d'être mis en service, puis le rendre accessible par une API. MLflow garde la trace de chaque étape. Le tableau~\ref{tab:ml-synthese} résume les résultats.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Résultats de la phase 3 sur le jeu de test}
+\label{tab:ml-synthese}
+\begin{tabularx}{\linewidth}{@{}p{42mm}Xp{42mm}@{}}
+\toprule
+\textbf{Question, à H+1} & \textbf{Résultat du Random Forest} & \textbf{Décision}\\
+\midrule
+Quelle sera la concentration de \pmfine{} ? & MAE de 4,81~\microgrammes{}, contre 5,03 pour la référence. $R^2$ de 0,651 & \textbf{Accepté}, en service dans l'API\\
+Y aura-t-il une anomalie ? & PR-AUC de 0,767, contre 0,738 pour la référence. Gain de 0,029 & \textbf{Refusé} : un gain de 0,05 était exigé\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Architecture et suivi des expériences}
+\label{sec:ml-architecture}
+
+Airflow lance les étapes, MLflow conserve les expériences et les modèles, et l'API sert uniquement le modèle validé (figure~\ref{fig:ml-archi}).
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{figures_ml/archi.png}
+\caption{Architecture de la phase MLOps}
+\label{fig:ml-archi}
+\end{figure}
+
+Le serveur MLflow~3.18.2 fonctionne dans Docker (KAN-24). Il s'appuie sur trois éléments :
+\begin{itemize}
+  \item une base PostgreSQL~16 dédiée, séparée des données métier, pour les paramètres, les métriques et le registre ;
+  \item un volume Docker, \code{mlflow_artifacts}, pour les fichiers des modèles et les graphiques ;
+  \item le réseau \code{air-quality-network}, qui le relie à l'API et, depuis KAN-30, à Airflow.
+\end{itemize}
+
+Chaque entraînement est un \emph{run} MLflow. Il contient les hyperparamètres, les métriques, le modèle, la graine aléatoire, la version du code et l'empreinte SHA-256 des données. Ces informations permettent de retrouver l'origine d'un modèle et de refaire l'entraînement.
+
+\subsection{Données et variables}
+\label{sec:ml-donnees}
+
+\subsubsection{Données réelles et données simulées}
+
+Le projet utilise deux sources, avec des rôles différents. Les modèles de prévision sont entraînés sur des \textbf{mesures réelles} d'OpenAQ~\cite{openaq}. Les \textbf{mesures simulées} du pipeline servent à vérifier que la chaîne technique fonctionne.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Comparaison des deux sources de données}
+\label{tab:ml-sources}
+\begin{tabularx}{\linewidth}{@{}p{47mm}XX@{}}
+\toprule
+ & \textbf{OpenAQ (réel)} & \textbf{Simulateur}\\
+\midrule
+Nombre de mesures & 42\,317 & 10\,000\\
+Rythme & Une par heure, depuis mai 2024 & Envoi continu, 36 secondes\\
+Lieux & Marrakech, Benguérir et Melilla & 10 capteurs fictifs près d'Agadir\\
+\pmfine{} moyenne & 16,8~\microgrammes{} & 22,7~\microgrammes{}\\
+Lien entre une mesure et la suivante & 0,84 & 0,01\\
+Usage & Entraînement, évaluation, API & Test de la chaîne technique\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+L'avant-dernière ligne du tableau~\ref{tab:ml-sources} explique ce choix. Le lien (autocorrélation) vaut 0,84 dans OpenAQ : la pollution d'une heure renseigne sur la suivante. Il est presque nul dans la simulation, où chaque valeur est tirée au hasard. Aucun modèle ne peut donc prévoir la suite de ces données simulées (figure~\ref{fig:ml-sources}).
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.78\linewidth]{figures_ml/compa.png}
+\caption{\pmfine{} réelle et simulée : répartition des valeurs et lien avec la mesure suivante}
+\label{fig:ml-sources}
+\end{figure}
+
+\subsubsection{Préparation}
+
+La préparation (KAN-25) suit quatre étapes :
+\begin{enumerate}
+  \item remplacer les valeurs impossibles (concentration négative ou supérieure à 1\,000~\microgrammes{}) par des valeurs manquantes ;
+  \item combler les trous de trois heures au maximum, station par station ;
+  \item calculer les variables, puis supprimer les lignes sans historique ou sans cible ;
+  \item découper les données dans l'ordre du temps.
+\end{enumerate}
+Il reste 42\,242 lignes, sans doublon ni valeur manquante. La mesure PM\textsubscript{10} n'est pas utilisée, car elle manque dans 79,5~\% des lignes.
+
+Les modèles reçoivent \textbf{11 variables} : \pmfine{} et PM\textsubscript{1} actuelles, température, humidité, heure, jour de la semaine, mois, \pmfine{} d'il y a 1, 3 et 24~heures, et moyenne de \pmfine{} sur 24~heures.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Découpage chronologique des données OpenAQ}
+\label{tab:ml-decoupage}
+\begin{tabularx}{\linewidth}{@{}Xrrl@{}}
+\toprule
+\textbf{Jeu} & \textbf{Lignes} & \textbf{Anomalies} & \textbf{Rôle}\\
+\midrule
+Entraînement (70~\%) & 29\,570 & 7,7~\% & Apprendre\\
+Validation (15~\%) & 6\,335 & 2,5~\% & Régler et choisir le modèle\\
+Test (15~\%) & 6\,337 & 12,5~\% & Mesurer le résultat final\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Un découpage au hasard aurait placé des heures voisines dans des jeux différents, et donné des scores trop bons. Avec l'ordre du temps, le modèle est toujours évalué sur une période plus récente que celle de son apprentissage. Un contrôle vérifie aussi l'absence de fuite : si l'on supprime le futur, les variables du passé restent identiques.
+
+\subsubsection{Analyse exploratoire}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{figures_ml/pm25_temps.png}
+\caption{\pmfine{} moyenne par jour dans les trois stations}
+\label{fig:ml-temps}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\begin{minipage}[t]{0.46\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{figures_ml/pm25_heure.png}
+  \caption{\pmfine{} moyenne selon l'heure (UTC)}
+  \label{fig:ml-heure}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.50\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{figures_ml/correlations.png}
+  \caption{Corrélations entre les variables et la cible}
+  \label{fig:ml-correlations}
+\end{minipage}
+\end{figure}
+
+Trois observations ont guidé la suite :
+\begin{itemize}
+  \item Marrakech est la station la plus polluée, avec 21,1~\microgrammes{} en moyenne, contre 14,5 à Benguérir et 13,7 à Melilla ;
+  \item la pollution est la plus forte vers 8~h UTC et la plus faible vers 16~h (figure~\ref{fig:ml-heure}) ;
+  \item la \pmfine{} actuelle est très liée à celle de l'heure suivante (0,84), alors que la température et l'humidité le sont peu (figure~\ref{fig:ml-correlations}).
+\end{itemize}
+
+\subsection{Modèles et entraînement}
+\label{sec:ml-entrainement}
+
+\subsubsection{Objectifs de modélisation}
+
+Deux tâches du sujet ont été retenues, toutes deux une heure à l'avance (H+1) :
+\begin{itemize}
+  \item \textbf{classification} : la \pmfine{} dépassera-t-elle 35,4~\microgrammes{} (anomalie) ou non (normal) ?
+  \item \textbf{régression} : quelle sera la concentration de \pmfine{} ?
+\end{itemize}
+
+Prévoir l'heure suivante est indispensable. L'étiquette vient d'un seuil sur la \pmfine{}, qui est aussi une variable d'entrée : pour l'heure actuelle, le modèle recopierait simplement la règle.
+
+Le seuil de 35,4 est la limite haute de la classe « modérée » de l'agence américaine EPA~\cite{epa}. Le seuil de 50 des règles du pipeline (KAN-13) ne laisserait que 13~anomalies dans la validation, trop peu pour comparer des modèles. Avec 35,4, il y en a 155.
+
+\subsubsection{Modèles comparés}
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Modèles comparés et hyperparamètres essayés}
+\label{tab:ml-modeles}
+\begin{tabularx}{\linewidth}{@{}p{38mm}p{34mm}X@{}}
+\toprule
+\textbf{Modèle} & \textbf{Tâche} & \textbf{Réglages essayés}\\
+\midrule
+Référence (persistance) & Les deux & Aucun : « dans une heure, ce sera comme maintenant »\\
+Régression logistique & Classification & $C$ = 0,01 ; 0,1 ; 1 ; 10\\
+Régression linéaire & Régression & Aucun\\
+Random Forest~\cite{breiman2001} & Les deux & 200 arbres ; profondeur 8 ou 16 ; au moins 5 ou 20 exemples par feuille\\
+XGBoost~\cite{chen2016} & Classification & 300 arbres ; profondeur 3 ou 6 ; pas de 0,05\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+La référence ne demande aucun apprentissage. Elle est pourtant difficile à battre, car la pollution change peu en une heure. Un modèle n'a d'intérêt que s'il fait mieux qu'elle.
+
+Chaque combinaison est entraînée sur le jeu d'entraînement, puis comparée sur la validation, avec scikit-learn~\cite{sklearn}. Les réglages retenus pour Random Forest sont une profondeur de 8 et 5~exemples par feuille en classification, et une profondeur de 16 et 20~exemples par feuille en régression.
+
+\subsubsection{Choix des métriques}
+
+Les anomalies sont rares : 2,5~\% de la validation. Un modèle qui répond toujours « normal » aurait 97,5~\% d'exactitude sans rien détecter. Le choix se fait donc avec la \textbf{PR-AUC}, l'aire sous la courbe précision-rappel, mieux adaptée aux classes déséquilibrées~\cite{saito2015}. La précision, le rappel et le F1 la complètent :
+\[
+\text{Précision}=\frac{VP}{VP+FP},\qquad
+\text{Rappel}=\frac{VP}{VP+FN},\qquad
+F1=2\,\frac{\text{Précision}\times\text{Rappel}}{\text{Précision}+\text{Rappel}},
+\]
+où $VP$ désigne les anomalies trouvées, $FP$ les fausses alertes et $FN$ les anomalies ratées.
+
+Pour la régression, la \textbf{MAE} est l'erreur moyenne en \microgrammes{}. La RMSE pénalise davantage les grosses erreurs, et le $R^2$ indique la part des variations expliquée.
+
+\subsection{Évaluation et choix du modèle}
+\label{sec:ml-evaluation}
+
+\subsubsection{Méthode}
+
+Le modèle est choisi sur la validation. Ensuite, seuls le modèle choisi et la référence sont évalués sur le test. Les conditions d'acceptation ont été fixées \emph{avant} d'ouvrir le jeu de test :
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Conditions d'acceptation, exigées sur la validation et sur le test}
+\label{tab:ml-conditions}
+\begin{tabularx}{\linewidth}{@{}p{28mm}Xr@{}}
+\toprule
+\textbf{Tâche} & \textbf{Condition} & \textbf{Limite}\\
+\midrule
+Classification & Gain de PR-AUC sur la référence & $\geq$ 0,05\\
+ & Gain de F1 sur la référence & $\geq$ 0\\
+ & Rappel des anomalies & $\geq$ 0,5\\
+Régression & MAE & $\leq$ référence\\
+ & $R^2$ & $\geq$ 0,5\\
+Les deux & Temps de prévision (95\textsuperscript{e} centile) & $\leq$ 100~ms\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Comparaison sur la validation}
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Classification sur la validation (6\,316 lignes, 155 anomalies)}
+\label{tab:ml-val-classif}
+\begin{tabularx}{\linewidth}{@{}Xrrrrr@{}}
+\toprule
+\textbf{Modèle} & \textbf{Exactitude} & \textbf{Précision} & \textbf{Rappel} & \textbf{F1} & \textbf{PR-AUC}\\
+\midrule
+Référence (persistance) & 0,977 & 0,538 & 0,542 & 0,540 & 0,423\\
+Régression logistique & 0,979 & 0,594 & 0,510 & 0,549 & 0,419\\
+\textbf{Random Forest} & 0,980 & 0,600 & 0,503 & 0,547 & \textbf{0,549}\\
+XGBoost & 0,981 & 0,652 & 0,471 & 0,547 & 0,534\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Régression sur la validation}
+\label{tab:ml-val-reg}
+\begin{tabularx}{\linewidth}{@{}Xrrr@{}}
+\toprule
+\textbf{Modèle} & \textbf{MAE (\microgrammes{})} & \textbf{RMSE (\microgrammes{})} & $\boldsymbol{R^2}$\\
+\midrule
+Référence (persistance) & 2,667 & 4,876 & 0,685\\
+Régression linéaire & 2,788 & 4,602 & 0,719\\
+\textbf{Random Forest} & \textbf{2,576} & \textbf{4,465} & \textbf{0,736}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Random Forest est retenu pour les deux tâches. En classification, c'est le seul modèle qui remplit toutes les conditions : la régression logistique échoue sur la PR-AUC et XGBoost sur le rappel.
+
+\subsubsection{Résultats sur le test}
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Classification sur le test (6\,329 lignes, 789 anomalies)}
+\label{tab:ml-test-classif}
+\begin{tabularx}{\linewidth}{@{}Xrrrrr@{}}
+\toprule
+\textbf{Modèle} & \textbf{Exactitude} & \textbf{Précision} & \textbf{Rappel} & \textbf{F1} & \textbf{PR-AUC}\\
+\midrule
+Référence (persistance) & 0,929 & 0,716 & 0,716 & 0,716 & 0,738\\
+Random Forest & 0,931 & 0,702 & 0,772 & 0,735 & 0,767\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\begin{minipage}[t]{0.53\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{figures_ml/matrices_confusion_test.png}
+  \caption{Matrices de confusion sur le test}
+  \label{fig:ml-confusion}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.43\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{figures_ml/courbes_precision_rappel_test.png}
+  \caption{Courbes précision-rappel sur le test}
+  \label{fig:ml-pr}
+\end{minipage}
+\end{figure}
+
+\textbf{Le modèle d'anomalie est refusé.} Son gain de PR-AUC est de 0,029 (intervalle à 95~\% : 0,005 à 0,056), alors que 0,05 était exigé. Il trouve 609~anomalies sur 789, soit 44 de plus que la référence, mais donne 35~fausses alertes supplémentaires (figure~\ref{fig:ml-confusion}).
+
+Le cas le plus utile est le début d'un épisode, quand l'air est encore normal et devient mauvais une heure plus tard. La référence rate les 224~débuts d'épisode du test, par construction. Random Forest en prévoit 46, soit 21~\%.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Régression sur le test}
+\label{tab:ml-test-reg}
+\begin{tabularx}{\linewidth}{@{}Xrrr@{}}
+\toprule
+\textbf{Modèle} & \textbf{MAE (\microgrammes{})} & \textbf{RMSE (\microgrammes{})} & $\boldsymbol{R^2}$\\
+\midrule
+Référence (persistance) & 5,025 & 10,518 & 0,612\\
+\textbf{Random Forest} & \textbf{4,813} & \textbf{9,982} & \textbf{0,651}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.72\linewidth]{figures_ml/reel_et_prevu_test.png}
+\caption[\pmfine{} réelle et prévue sur le test]{\pmfine{} réelle et prévue sur le test. Une prévision parfaite serait sur la diagonale}
+\label{fig:ml-reel-prevu}
+\end{figure}
+
+\textbf{Le modèle de concentration est accepté.} Sa MAE baisse de 0,21~\microgrammes{} (intervalle à 95~\% : 0,13 à 0,29), soit environ 4~\%. Le progrès est régulier mais modeste. La figure~\ref{fig:ml-reel-prevu} montre sa principale faiblesse : ses prévisions plafonnent vers 90~\microgrammes{}, et les plus fortes pointes sont donc sous-estimées.
+
+Les erreurs sont plus grandes sur le test que sur la validation. La validation couvre surtout l'été, alors que le test couvre l'automne et le début de l'hiver, plus pollués. Il faut donc comparer chaque modèle à la référence du même jeu, et non les deux jeux entre eux.
+
+\subsubsection{Contrôle sur les données simulées}
+
+Les classifieurs ont aussi été entraînés sur 10\,000~mesures simulées, lues dans PostgreSQL après leur passage par Kafka et Spark. Ils obtiennent tous un F1 de 1. Ce score n'est pas une preuve de qualité : l'étiquette vient de seuils sur les variables d'entrée, et le simulateur sépare nettement les pics des valeurs normales. Il prouve seulement que la chaîne Kafka, Spark, PostgreSQL et MLflow fonctionne. Ces modèles ne sont jamais mis en service.
+
+\subsection{Registre, promotion et retour arrière}
+\label{sec:ml-registre}
+
+Le registre MLflow (KAN-28) donne un numéro de version à chaque modèle et garde la raison de chaque décision. Le sujet demande des transitions de \emph{Staging} vers \emph{Production}. MLflow a déclaré ces étapes obsolètes depuis la version~2.9 et recommande les alias~\cite{mlflow}. La même logique est conservée :
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Correspondance entre le sujet et le registre du projet}
+\label{tab:ml-alias}
+\begin{tabularx}{\linewidth}{@{}p{30mm}p{52mm}X@{}}
+\toprule
+\textbf{Sujet} & \textbf{Projet} & \textbf{Signification}\\
+\midrule
+Staging & alias \code{candidate} & En attente de décision\\
+Production & alias \code{champion} & En service, utilisé par l'API\\
+Archived & statut \code{archive} ou \code{retire} & Ancienne version, conservée\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Un candidat devient champion seulement s'il remplit \textbf{toutes} ces conditions :
+\begin{enumerate}
+  \item il a été accepté par l'évaluation, sur la validation et sur le test ;
+  \item sa signature et un exemple d'entrée sont enregistrés ;
+  \item le modèle du registre redonne exactement le score annoncé ;
+  \item s'il existe déjà un champion, il le bat nettement sur le même jeu : au moins 0,05~\microgrammes{} de MAE en moins, ou 0,01 de PR-AUC en plus sans perte de F1.
+\end{enumerate}
+En cas de refus, le champion reste en place. La commande de retour arrière (\emph{rollback}) remet en service une version déjà approuvée, après avoir vérifié qu'elle se charge encore.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.98\linewidth]{figures_ml/registre.png}
+\caption{Registre MLflow : seul le modèle de concentration a l'alias champion}
+\label{fig:ml-registre}
+\end{figure}
+
+\subsection{API de prédiction}
+\label{sec:ml-api}
+
+L'API FastAPI~\cite{fastapi} (KAN-29) charge le modèle \code{champion} depuis MLflow. Elle reçoit au moins 25~heures de mesures d'une station, calcule elle-même les 11~variables et répond avec la version du modèle utilisée (figure~\ref{fig:ml-swagger}).
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Principales adresses de l'API}
+\label{tab:ml-api}
+\begin{tabularx}{\linewidth}{@{}p{54mm}X@{}}
+\toprule
+\textbf{Adresse} & \textbf{Rôle}\\
+\midrule
+\code{GET /health}, \code{GET /ready} & L'API fonctionne ; un modèle est chargé\\
+\code{GET /model} & Version, algorithme et variables des modèles\\
+\code{POST /predict/pm25} & \pmfine{} dans une heure\\
+\code{POST /predict} & Anomalie ou normal dans une heure\\
+\code{GET /stations/{id}/pm25} & \pmfine{} dans une heure, d'après les mesures reçues par Kafka\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{figures_ml/swagger.png}
+\caption{Réponse de l'API : 34,4~\microgrammes{} prévus à Marrakech par la version 1}
+\label{fig:ml-swagger}
+\end{figure}
+
+Trois règles rendent le service fiable :
+\begin{itemize}
+  \item \textbf{aucun modèle non validé n'est utilisé} : comme le modèle d'anomalie a été refusé, \code{/predict} répond 503 (indisponible) ;
+  \item \textbf{les données incorrectes sont refusées} avec le code 422 et une explication ;
+  \item \textbf{une panne de MLflow n'arrête pas le service} : le champion déjà chargé continue de répondre.
+\end{itemize}
+L'API relit l'alias toutes les 30~secondes. Une promotion ou un retour arrière est donc pris en compte sans redémarrage.
+
+\paragraph{Temps de réponse.} Sur 200~requêtes envoyées une à la fois, sur un PC du groupe, la réponse complète prend 45,0~ms en médiane, et 95~\% des réponses arrivent en moins de 78,6~ms. Le modèle seul prend 15,5~ms en médiane.
+
+\subsection{Prévisions sur un flux Kafka}
+\label{sec:ml-flux}
+
+Le simulateur ne peut pas alimenter ce modèle : il ne fournit pas la mesure PM\textsubscript{1}, et ses valeurs successives sont indépendantes. De vraies mesures OpenAQ sont donc \textbf{rejouées} dans Kafka, à raison d'une seconde pour une heure réelle. Elles sont enregistrées dans PostgreSQL, puis l'API prévoit l'heure suivante. Chaque prévision est ensuite comparée à la vraie valeur. Ces mesures viennent du jeu de test, que le modèle n'a pas vu pendant son apprentissage.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Erreur moyenne sur le flux rejoué, du 24 au 30 septembre 2026 (\microgrammes{})}
+\label{tab:ml-flux}
+\begin{tabularx}{\linewidth}{@{}Xrrr@{}}
+\toprule
+\textbf{Station} & \textbf{Prévisions} & \textbf{Modèle} & \textbf{Référence}\\
+\midrule
+Marrakech & 143 & 3,27 & 3,55\\
+Melilla & 143 & 2,91 & 3,09\\
+Benguérir & 143 & 4,96 & 5,42\\
+\midrule
+\textbf{Total} & \textbf{429} & \textbf{3,71} & \textbf{4,02}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\linewidth]{figures_ml/flux_openaq.png}
+\caption{Mesures réelles et prévisions faites une heure avant}
+\label{fig:ml-flux}
+\end{figure}
+
+Les 504~mesures envoyées ont toutes été enregistrées, même après un arrêt du programme de lecture au milieu de l'essai. Le modèle fait mieux que la référence dans les trois stations. La figure~\ref{fig:ml-flux} montre aussi sa limite : il voit les pics soudains avec une heure de retard.
+
+\subsection{Automatisation avec Airflow}
+\label{sec:ml-airflow}
+
+Le DAG \code{ml_lifecycle} (KAN-30) vérifie les services, entraîne, évalue, puis promeut ou refuse le modèle. Après une promotion, il demande à l'API de recharger le champion. Il complète le DAG quotidien et l'opérateur MLflow présentés dans la partie Airflow. Trois situations ont été testées :
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Essais du DAG \texttt{ml\_lifecycle}}
+\label{tab:ml-dag}
+\begin{tabularx}{\linewidth}{@{}p{34mm}p{34mm}X@{}}
+\toprule
+\textbf{Essai} & \textbf{Résultat} & \textbf{Explication}\\
+\midrule
+Registre d'essai vide & Promotion & Premier modèle, toutes les conditions remplies\\
+Vrai registre & Refus & Même MAE que le champion ; il faut au moins 0,05~\microgrammes{} de mieux\\
+MLflow arrêté & Échec détecté & Arrêt à la première tâche, alerte enregistrée\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.98\linewidth]{figures_ml/graph_refus.png}
+\caption[Exécution du DAG avec refus du modèle]{Exécution du DAG avec refus : la tâche \texttt{conserver\_champion} est exécutée et \texttt{recharger\_api} est ignorée}
+\label{fig:ml-dag}
+\end{figure}
+
+\subsection{Tests et validation}
+\label{sec:ml-validation}
+
+Chaque étape a ses tests automatiques : 9 pour les données, 16 pour l'entraînement, 16 pour l'évaluation, 20 pour le registre, et 41 pour l'API et le flux Kafka.
+
+Un script vérifie ensuite toute la chaîne sur les services en marche. Le 28~décembre 2026, \textbf{ses 43~contrôles ont réussi} sur le PC de développement.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Validation du cycle de vie complet (KAN-30)}
+\label{tab:ml-validation}
+\begin{tabularx}{\linewidth}{@{}p{28mm}rX@{}}
+\toprule
+\textbf{Partie} & \textbf{Réussis} & \textbf{Ce qui est vérifié}\\
+\midrule
+Infrastructure & 7 sur 7 & Services actifs ; données et modèles conservés après recréation des conteneurs\\
+Données & 5 sur 5 & Qualité, ordre du temps, préparation reproductible, absence de fuite\\
+Entraînement & 5 sur 5 & Suivi MLflow ; le modèle réentraîné retrouve la même MAE (2,5756)\\
+Évaluation & 5 sur 5 & Scores recalculés identiques, conditions réappliquées\\
+Registre & 8 sur 8 & Promotion, refus, remplacement et retour arrière\\
+Airflow & 4 sur 4 & Entraînement automatique, promotion et refus, panne détectée\\
+API & 6 sur 6 & Même valeur que le modèle, données invalides refusées, panne de MLflow\\
+Global & 3 sur 3 & De Kafka à la prévision, résultats pour les tableaux de bord, aucun secret trouvé\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Le remplacement d'un champion et le retour arrière ont été testés avec un registre d'essai, sur le même serveur MLflow. Le modèle en service n'a pas été modifié.
+
+Cette validation a révélé une erreur cachée. L'opérateur Airflow envoyait ses métriques à MLflow sans horodatage et recevait l'erreur HTTP~400. Elle n'était pas visible tant qu'Airflow et MLflow étaient sur deux réseaux différents. Après correction, le DAG quotidien réussit avec MLflow.
+
+\subsection{Limites et améliorations}
+\label{sec:ml-limites}
+
+\begin{itemize}
+  \item \textbf{Pas de modèle d'anomalie en service.} Il faudrait plus d'historique et des variables qui annoncent un épisode, comme le vent ou les prévisions météo.
+  \item \textbf{Étiquettes issues d'un seuil.} Les scores mesurent l'accord avec cette règle, et non la détection d'incidents confirmés par des experts.
+  \item \textbf{Peu de stations.} Les résultats portent sur trois stations, sans NO\textsubscript{2} ni O\textsubscript{3}. Rien ne garantit la même qualité ailleurs.
+  \item \textbf{Flux rejoué.} Les mesures sont vraies, mais passées. La suite logique est de lire les nouvelles mesures d'OpenAQ en continu.
+  \item \textbf{Jeu de test déjà utilisé.} Un nouveau modèle devra être évalué sur des données plus récentes.
+  \item \textbf{Pas de surveillance de la dérive.} Il faudrait suivre l'erreur dans le temps et relancer l'entraînement quand elle augmente.
+  \item \textbf{Alertes et sécurité.} Pendant les essais, les alertes Slack et e-mail ont été enregistrées mais pas envoyées. L'API n'a pas d'authentification et n'est accessible que depuis le PC.
+\end{itemize}
+
+\subsection{Bilan}
+
+Le cycle de vie est complet : les données sont préparées, les modèles comparés, les versions gérées dans MLflow, et les prévisions servies par une API. Le modèle de concentration apporte un gain modeste mais régulier. Le modèle d'anomalie a été refusé, car il ne remplissait pas les conditions fixées à l'avance. Ce refus montre que le processus joue son rôle : un modèle n'est mis en service que si ses résultats le justifient.
