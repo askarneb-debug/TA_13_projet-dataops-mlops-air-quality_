@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from datetime import datetime, timedelta
 import json
 import math
 import os
@@ -80,24 +81,56 @@ def check_airflow():
     return "scheduler, métabase et cinq DAG importés"
 
 
-def champion_version():
+def champion():
     port = os.getenv("MLFLOW_PORT", "5000")
     require(fetch(port, "/health").strip().lower() == b"ok", "réponse MLflow inattendue")
     result = json.loads(fetch(port, "/api/2.0/mlflow/registered-models/alias?"
                               "name=air_quality_pm25_forecaster&alias=champion"))
-    return int(result["model_version"]["version"])
+    v = result["model_version"]
+    tags = {t["key"]: t["value"] for t in v.get("tags", [])}
+    version = v.get("version")
+    valid = (type(version) is int and version > 0) or (
+        isinstance(version, str) and version.isascii() and version.isdecimal() and int(version) > 0
+    )
+    require(v.get("name") == "air_quality_pm25_forecaster" and v.get("status") == "READY"
+            and isinstance(v.get("run_id"), str) and v["run_id"].strip() and valid, "version MLflow non prête ou incomplète")
+    require(tags.get("statut") == "champion", "alias sans validation KAN-28")
+    return v, tags
+
+
+def check_mlflow():
+    v, tags = champion()
+    scope = {
+        "ml/test_train.py / simulation": "essai synthétique hors OpenAQ",
+        "OpenAQ / préparation locale KAN-25": "source déclarée OpenAQ, KAN-25",
+    }.get(tags.get("source_kan37"), "provenance des données à contrôler séparément")
+    return f"champion PM2.5 version {v['version']} ({scope})"
 
 
 def check_api():
     port = os.getenv("API_PORT", "8000")
     require(json.loads(fetch(port, "/health"))["statut"] == "ok", "API indisponible")
-    require(json.loads(fetch(port, "/ready?tache=regression"))["pret"], "régression indisponible")
+    require(json.loads(fetch(port, "/ready?tache=regression"))["pret"] is True, "régression indisponible")
     request = (ROOT / "mlops/api/exemples/requete.json").read_bytes()
     result = json.loads(fetch(port, "/predict/pm25", payload=request))
-    require(math.isfinite(result["pm25_prevu"]), "prédiction non finie")
+    value = result["pm25_prevu"]
+    require(type(value) in (float, int) and math.isfinite(value), "prédiction non finie ou invalide")
     require(result["model_name"] == "air_quality_pm25_forecaster", "nom du modèle PM2.5 inattendu")
-    require(int(result["model_version"]) == champion_version(), "l'API ne sert pas le champion MLflow")
-    return f"PM2.5 version {result['model_version']} sur la requête exemple"
+    example = json.loads(request)
+    end = max(datetime.fromisoformat(x["datetime"]) for x in example["mesures"])
+    require(result["station"] == example["station"]
+            and datetime.fromisoformat(result["derniere_mesure"]) == end
+            and datetime.fromisoformat(result["heure_prevue"]) == end + timedelta(hours=1),
+            "station ou horizon H+1 incohérent")
+    loaded = json.loads(fetch(port, "/model"))["regression"]
+    v, _ = champion()
+    require(loaded.get("disponible") is True and not loaded.get("erreur")
+            and loaded["model_name"] == v["name"]
+            and type(loaded.get("model_version")) is int and type(result.get("model_version")) is int
+            and loaded["model_version"] == result["model_version"] == int(v["version"])
+            and loaded.get("run_id") == v["run_id"], "l'API ne sert pas le même champion MLflow")
+    return (f"PM2.5 version {result['model_version']}, même entraînement, "
+            f"prévision H+1 de l'exemple {value:.2f} µg/m³")
 
 
 def main():
@@ -123,7 +156,7 @@ def main():
     checks = [
         ("Kafka", kafka),
         ("ETL", etl), ("Catalogue", check_catalog), ("Airflow", check_airflow),
-        ("MLflow", lambda: f"champion PM2.5 version {champion_version()}"), ("API", check_api),
+        ("MLflow", check_mlflow), ("API", check_api),
     ]
     failed = 0
     for name, check in checks:

@@ -19,20 +19,60 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class HealthTests(unittest.TestCase):
+    def responses(self, version=1, run="runA", end="2026-12-16T23:00:00Z", status="champion"):
+        name = "air_quality_pm25_forecaster"
+        return [
+            b'{"statut":"ok"}', b'{"pret":true}',
+            json.dumps({"pm25_prevu": 10, "model_name": name, "model_version": 1, "station": "Marrakech",
+                        "derniere_mesure": "2026-12-16T22:00:00Z", "heure_prevue": end}).encode(),
+            json.dumps({"regression": {"model_name": name, "model_version": 1,
+                                        "disponible": True, "run_id": run}}).encode(),
+            b"OK",
+            json.dumps({"model_version": {"version": str(version), "name": name, "status": "READY",
+                                           "run_id": "runA", "tags": [{"key": "statut", "value": status}]}}).encode(),
+        ]
+
     @patch.object(checks, "fetch")
     def test_api_requires_same_champion(self, fetch):
-        for version in (1, 2):
-            fetch.side_effect = [
-                b'{"statut":"ok"}', b'{"pret":true}',
-                b'{"pm25_prevu":10,"model_name":"air_quality_pm25_forecaster","model_version":1}',
-                b"OK",
-                json.dumps({"model_version": {"version": str(version)}}).encode(),
-            ]
-            if version == 1:
-                self.assertIn("version 1", checks.check_api())
-            else:
-                with self.assertRaisesRegex(checks.CheckError, "champion"):
-                    checks.check_api()
+        fetch.side_effect = self.responses()
+        self.assertIn("version 1", checks.check_api())
+        fetch.side_effect = self.responses(version=2)
+        with self.assertRaisesRegex(checks.CheckError, "champion"):
+            checks.check_api()
+
+    @patch.object(checks, "fetch")
+    def test_api_rejects_another_run_with_same_version(self, fetch):
+        fetch.side_effect = self.responses(run="runB")
+        with self.assertRaisesRegex(checks.CheckError, "champion"):
+            checks.check_api()
+
+    @patch.object(checks, "fetch")
+    def test_api_rejects_ambiguous_versions(self, fetch):
+        for position in (2, 3, 5):
+            for invalid in (True, 1.5, 0):
+                with self.subTest(position=position, invalid=invalid):
+                    rows = self.responses()
+                    body = json.loads(rows[position])
+                    if position == 5:
+                        body["model_version"]["version"] = invalid
+                    else:
+                        body.get("regression", body)["model_version"] = invalid
+                    rows[position] = json.dumps(body).encode()
+                    fetch.side_effect = rows
+                    with self.assertRaises(checks.CheckError):
+                        checks.check_api()
+
+    @patch.object(checks, "fetch")
+    def test_api_rejects_wrong_horizon(self, fetch):
+        fetch.side_effect = self.responses(end="2026-12-17T00:00:00Z")
+        with self.assertRaisesRegex(checks.CheckError, "horizon"):
+            checks.check_api()
+
+    @patch.object(checks, "fetch")
+    def test_mlflow_rejects_unvalidated_alias(self, fetch):
+        fetch.side_effect = self.responses(status="candidat")[-2:]
+        with self.assertRaisesRegex(checks.CheckError, "KAN-28"):
+            checks.check_mlflow()
 
     @patch.dict(os.environ, {"AIRFLOW_ADMIN_PASSWORD": "fictif"}, clear=True)
     @patch.object(checks, "fetch")
@@ -119,6 +159,22 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(scheduler["environment"]["SMTP_HOST"], "smtp.invalid")
         self.assertEqual(scheduler["environment"]["SLACK_WEBHOOK_URL"], "https://example.invalid/test")
         self.assertNotIn("|| true", services["airflow-init"]["command"][-1])
+
+    def test_spark_uses_internal_network_and_broker(self):
+        services = self.render("docker-compose.yml")["services"]
+        spark = services["spark"]
+        network = "air-quality-network"
+        for name in ("spark", "kafka", "postgres"):
+            self.assertIn(network, services[name]["networks"])
+        env = spark["environment"]
+        listeners = services["kafka"]["environment"]["KAFKA_ADVERTISED_LISTENERS"]
+        internal = next(s for s in listeners.split(",") if s.startswith("INTERNAL://"))
+        self.assertEqual(env["KAFKA_BOOTSTRAP_SERVERS"], internal.split("://", 1)[1])
+        self.assertEqual(env["POSTGRES_HOST"], "postgres")
+        self.assertTrue(env["POSTGRES_PASSWORD"] == services["postgres"]["environment"]["POSTGRES_PASSWORD"])
+        command = " ".join(spark["command"])
+        self.assertIn("exec /opt/spark/bin/spark-class", command)
+        self.assertNotIn("tail -f", command)
 
     def test_base_postgres_scripts(self):
         services = self.render("docker-compose.yml")["services"]
